@@ -139,21 +139,32 @@ extension NSBezierPath {
     }
 }
 
-let destDir = CommandLine.arguments.count > 1
-    ? CommandLine.arguments[1]
-    : FileManager.default.currentDirectoryPath
+// Suite pattern (Kairos, CopyLens, HawkEye, Rainy Day, Save Cannes): the
+// script assembles the iconset, runs iconutil itself, and writes
+// Resources/AppIcon.icns. The icon is therefore a reproducible artefact of
+// THIS file — no hand-generated, gitignored .icns is ever needed. Lookout
+// shipped a 1.3.3 with no icon because its pre-generated .icns existed only
+// on the work Mac (KB conventions/gitignored-icon-silent-no-icon-release).
+
+let fileManager = FileManager.default
+let repoRoot = fileManager.currentDirectoryPath
+
+let iconsetURL = URL(fileURLWithPath: repoRoot)
+    .appendingPathComponent(".build/AppIcon.iconset", isDirectory: true)
+try? fileManager.removeItem(at: iconsetURL)
+try! fileManager.createDirectory(at: iconsetURL, withIntermediateDirectories: true)
 
 let sizes: [(String, Int)] = [
     ("icon_16x16.png",      16),
     ("icon_16x16@2x.png",   32),
     ("icon_32x32.png",      32),
     ("icon_32x32@2x.png",   64),
-    ("icon_128x128.png",   128),
-    ("icon_128x128@2x.png",256),
-    ("icon_256x256.png",   256),
-    ("icon_256x256@2x.png",512),
-    ("icon_512x512.png",   512),
-    ("icon_512x512@2x.png",1024),
+    ("icon_128x128.png",    128),
+    ("icon_128x128@2x.png", 256),
+    ("icon_256x256.png",    256),
+    ("icon_256x256@2x.png", 512),
+    ("icon_512x512.png",    512),
+    ("icon_512x512@2x.png", 1024),
 ]
 
 for (filename, pixels) in sizes {
@@ -162,6 +173,21 @@ for (filename, pixels) in sizes {
           let bitmap = NSBitmapImageRep(data: tiff),
           let png = bitmap.representation(using: .png, properties: [:])
     else { continue }
-    let url = URL(fileURLWithPath: destDir).appendingPathComponent(filename)
-    try! png.write(to: url)
+    try! png.write(to: iconsetURL.appendingPathComponent(filename))
 }
+
+let resourcesDir = URL(fileURLWithPath: repoRoot)
+    .appendingPathComponent("Resources", isDirectory: true)
+try! fileManager.createDirectory(at: resourcesDir, withIntermediateDirectories: true)
+let icnsURL = resourcesDir.appendingPathComponent("AppIcon.icns")
+
+let task = Process()
+task.launchPath = "/usr/bin/iconutil"
+task.arguments = ["-c", "icns", iconsetURL.path, "-o", icnsURL.path]
+try! task.run()
+task.waitUntilExit()
+guard task.terminationStatus == 0 else {
+    fatalError("iconutil failed with status \(task.terminationStatus)")
+}
+try? fileManager.removeItem(at: iconsetURL)
+print("→ Wrote Resources/AppIcon.icns")
